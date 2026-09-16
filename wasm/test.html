@@ -7,22 +7,17 @@ import { initBridge, malloc, free, reset, snapshotHeap, snapshotFreeList } from 
 
 await initBridge();
 
-const p = malloc(64);
-console.log('malloc(64) =', p);
+const p1 = malloc(64);
+const p2 = malloc(64);
 
-const p2 = malloc(128);
-console.log('malloc(128) =', p2);
+console.log('before free:', snapshotHeap());
 
-const p3 = malloc(256);
-console.log('malloc(256) =', p3);
+free(p1);
+free(p2);
 
-console.log('heap snapshot:', snapshotHeap());
+console.log('after free both:', snapshotHeap());
 console.log('free list:', snapshotFreeList());
 
-free(p);
-console.log('after free(p):');
-console.log('heap snapshot:', snapshotHeap());
-console.log('free list:', snapshotFreeList());
 </script>
 </body>
 </html>

@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: monospace; background: #0f0f0f; color: #e0e0e0; padding: 24px; }
+
+  h1 { font-size: 14px; color: #888; margin-bottom: 24px; letter-spacing: 2px; text-transform: uppercase; }
+
+  .section-label { font-size: 11px; color: #555; margin-bottom: 8px; letter-spacing: 1px; text-transform: uppercase; }
+
+  /* controls */
+  .controls { display: flex; gap: 8px; margin-bottom: 32px; align-items: center; }
+  .controls input { background: #1a1a1a; border: 1px solid #333; color: #e0e0e0; padding: 6px 10px; font-family: monospace; font-size: 13px; width: 100px; border-radius: 4px; }
+  .controls button { background: #1a1a1a; border: 1px solid #444; color: #e0e0e0; padding: 6px 14px; font-family: monospace; font-size: 13px; border-radius: 4px; cursor: pointer; }
+  .controls button:hover { background: #2a2a2a; }
+
+  /* heap map */
+  .heap-map { display: flex; height: 64px; border: 1px solid #222; border-radius: 4px; overflow: hidden; margin-bottom: 32px; }
+  .heap-block { display: flex; flex-direction: column; align-items: center; justify-content: center; border-right: 1px solid #1a1a1a; overflow: hidden; transition: all 0.3s ease; min-width: 2px; }
+  .heap-block:last-child { border-right: none; }
+  .heap-block.free { background: #1a3a2a; }
+  .heap-block.used { background: #1a2a3a; }
+  .heap-block-label { font-size: 10px; color: #aaa; white-space: nowrap; }
+  .heap-block-size  { font-size: 9px; color: #555; }
+  .heap-block.overhead { background: #2a2a1a; min-width: 2px; }
+
+  /* allocations */
+  .alloc-list { margin-bottom: 32px; }
+  .alloc-row { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; font-size: 12px; }
+  .alloc-ptr  { color: #5af; }
+  .alloc-size { color: #555; }
+  .free-btn { background: none; border: 1px solid #333; color: #f55; padding: 2px 8px; font-family: monospace; font-size: 11px; border-radius: 4px; cursor: pointer; }
+  .free-btn:hover { background: #2a1a1a; }
+
+  /* free list */
+  .free-list-chain { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .fl-node { border: 1px solid #2a4a2a; background: #1a3a1a; padding: 6px 12px; border-radius: 4px; font-size: 11px; color: #5f5; }
+  .fl-arrow { color: #444; font-size: 14px; }
+  .fl-null  { color: #444; font-size: 11px; }
+
+  /* log */
+  .log { margin-top: 32px; background: #0a0a0a; border: 1px solid #1a1a1a; border-radius: 4px; padding: 12px; height: 120px; overflow-y: auto; font-size: 11px; }
+  .log-line { margin-bottom: 3px; }
+  .log-line.ok   { color: #5f5; }
+  .log-line.err  { color: #f55; }
+  .log-line.info { color: #55f; }
+  .log-line.warn { color: #fa5; }
+
+  .legend { display: flex; gap: 16px; margin-bottom: 6px; }
+  .leg { font-size: 10px; color: #555; padding-left: 10px; position: relative; }
+  .leg::before { content: ''; width: 8px; height: 8px; border-radius: 2px; position: absolute; left: 0; top: 2px; }
+  .leg.overhead::before { background: #2a2a1a; }
+  .leg.free::before     { background: #1a3a2a; }
+  .leg.used::before     { background: #1a2a3a; }
+
+  .frag-meter { height: 8px; background: #1a1a1a; border-radius: 4px; margin-bottom: 8px; overflow: hidden; }
+  .frag-bar { height: 100%; background: #f55; border-radius: 4px; transition: width 0.3s ease; width: 0%; }
+  .frag-stats { display: flex; gap: 24px; font-size: 11px; color: #555; }
+  .frag-stat-value { color: #e0e0e0; }
+</style>
+</head>
+<body>
+<script src="allocator.js"></script>
+<script type="module">
+import { initBridge, malloc, free, reset, snapshotHeap, snapshotFreeList, fragmentationStats } from './bridge.js';
+
+await initBridge();
+
+const allocations = []; // { ptr, size, label }
+let allocCounter = 0;
+
+// ── controls ──────────────────────────────────────────────
+document.getElementById('malloc-btn').addEventListener('click', () => {
+  const size = parseInt(document.getElementById('alloc-size').value);
+  if (!size || size < 1) { log('invalid size', 'err'); return; }
+
+  const ptr = malloc(size);
+  if (!ptr) { log('malloc(' + size + ') failed — out of memory', 'err'); return; }
+
+  const label = 'p' + allocCounter++;
+  allocations.push({ ptr, size, label });
+  log('malloc(' + size + ') → ' + label + ' @ ' + ptr, 'ok');
+  render();
+});
+
+document.getElementById('reset-btn').addEventListener('click', () => {
+  reset();
+  allocations.length = 0;
+  allocCounter = 0;
+  log('heap reset', 'info');
+  render();
+});
+
+function doFree(idx) {
+  const a = allocations[idx];
+  free(a.ptr);
+  log('free(' + a.label + ') @ ' + a.ptr, 'warn');
+  allocations.splice(idx, 1);
+  render();
+}
+
+// ── render ────────────────────────────────────────────────
+function render() {
+  renderHeapMap();
+  renderFreeList();
+  renderAllocations();
+  renderFragmentation();
+}
+
+function renderHeapMap() {
+  const blocks = snapshotHeap();
+  const map = document.getElementById('heap-map');
+  map.innerHTML = '';
+
+  // total visible bytes including overhead
+  const HEADER = 12;
+  const FOOTER = 4;
+  const total = blocks.reduce((s, b) => s + HEADER + b.size + FOOTER, 0);
+
+  for (const b of blocks) {
+    const alloc = allocations.find(a => a.ptr === b.ptr + HEADER);
+
+    // header
+    const hdr = document.createElement('div');
+    hdr.className = 'heap-block overhead';
+    hdr.style.flex = HEADER / total * 100 + ' 1 0%';
+    hdr.title = 'header (12B)';
+    map.appendChild(hdr);
+
+    // payload
+    const payload = document.createElement('div');
+    payload.className = 'heap-block ' + (b.free ? 'free' : 'used');
+    payload.style.flex = b.size / total * 100 + ' 1 0%';
+    payload.title = (b.free ? 'FREE' : 'USED') + ' | ' + b.size + 'B @ ' + b.ptr;
+
+    const lbl = document.createElement('div');
+    lbl.className = 'heap-block-label';
+    lbl.textContent = alloc ? alloc.label : (b.free ? 'free' : '');
+
+    const sz = document.createElement('div');
+    sz.className = 'heap-block-size';
+    sz.textContent = b.size + 'B';
+
+    payload.appendChild(lbl);
+    payload.appendChild(sz);
+    map.appendChild(payload);
+
+    // footer
+    const ftr = document.createElement('div');
+    ftr.className = 'heap-block overhead';
+    ftr.style.flex = FOOTER / total * 100 + ' 1 0%';
+    ftr.title = 'footer/boundary tag (4B)';
+    map.appendChild(ftr);
+  }
+}
+
+function renderFreeList() {
+  const chain = snapshotFreeList();
+  const el = document.getElementById('fl-chain');
+  el.innerHTML = '';
+
+  if (chain.length === 0) {
+    el.innerHTML = '<span class="fl-null">empty</span>';
+    return;
+  }
+
+  for (let i = 0; i < chain.length; i++) {
+    const node = document.createElement('div');
+    node.className = 'fl-node';
+    node.textContent = chain[i].size + 'B @ ' + chain[i].ptr;
+    el.appendChild(node);
+
+    if (i < chain.length - 1) {
+      const arr = document.createElement('span');
+      arr.className = 'fl-arrow';
+      arr.textContent = '→';
+      el.appendChild(arr);
+    }
+  }
+
+  const nul = document.createElement('span');
+  nul.className = 'fl-null';
+  nul.textContent = '→ NULL';
+  el.appendChild(nul);
+}
+
+function renderAllocations() {
+  const el = document.getElementById('alloc-rows');
+  el.innerHTML = '';
+
+  if (allocations.length === 0) {
+    el.innerHTML = '<div style="font-size:12px;color:#444">no allocations</div>';
+    return;
+  }
+
+  allocations.forEach((a, i) => {
+    const row = document.createElement('div');
+    row.className = 'alloc-row';
+    row.innerHTML = `
+      <span class="alloc-ptr">${a.label}</span>
+      <span class="alloc-size">${a.size}B @ ${a.ptr}</span>
+      <button class="free-btn" onclick="window._doFree(${i})">free()</button>
+    `;
+    el.appendChild(row);
+  });
+}
+
+function renderFragmentation() {
+  const { totalFree, largestFree, fragmentation, freeBlockCount } = fragmentationStats();
+  const pct = (fragmentation * 100).toFixed(1);
+
+  document.getElementById('frag-bar').style.width = pct + '%';
+  document.getElementById('frag-stats').innerHTML = `
+    <span>fragmentation <span class="frag-stat-value">${pct}%</span></span>
+    <span>free blocks <span class="frag-stat-value">${freeBlockCount}</span></span>
+    <span>largest free <span class="frag-stat-value">${largestFree}B</span></span>
+    <span>total free <span class="frag-stat-value">${totalFree}B</span></span>
+  `;
+}
+
+function log(msg, cls) {
+  const l = document.getElementById('log');
+  const d = document.createElement('div');
+  d.className = 'log-line ' + (cls || '');
+  d.textContent = '> ' + msg;
+  l.appendChild(d);
+  l.scrollTop = l.scrollHeight;
+}
+
+window._doFree = doFree;
+render();
+</script>
+
+<h1>Dynamic Memory Allocator</h1>
+
+<div class="controls">
+  <input type="number" id="alloc-size" value="64" min="1" placeholder="bytes"/>
+  <button id="malloc-btn">malloc()</button>
+  <button id="reset-btn">reset</button>
+</div>
+
+<div class="section-label">Heap map</div>
+<div class="legend">
+  <span class="leg overhead">header/footer</span>
+  <span class="leg free">free</span>
+  <span class="leg used">used</span>
+</div>
+<div class="heap-map" id="heap-map"></div>
+
+<div class="section-label">Fragmentation</div>
+<div class="frag-panel" id="frag-panel">
+  <div class="frag-meter">
+    <div class="frag-bar" id="frag-bar"></div>
+  </div>
+  <div class="frag-stats" id="frag-stats"></div>
+</div>
+
+<div class="section-label">Allocations</div>
+<div class="alloc-list">
+  <div id="alloc-rows"></div>
+</div>
+
+<div class="section-label">Free list</div>
+<div class="free-list-chain" id="fl-chain"></div>
+
+<div class="log" id="log"></div>
+
+</body>
+</html>

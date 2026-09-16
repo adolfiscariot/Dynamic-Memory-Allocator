@@ -52,3 +52,15 @@ export function snapshotFreeList() {
 
     return chain;
 }
+
+export function fragmentationStats() {
+  const blocks = snapshotHeap();
+  const freeBlocks = blocks.filter(b => b.free);
+
+  const totalFree = freeBlocks.reduce((s, b) => s + b.size, 0);
+  const largestFree = freeBlocks.reduce((m, b) => Math.max(m, b.size), 0);
+  const fragmentation = totalFree === 0 ? 0 : 1 - (largestFree / totalFree);
+  const freeBlockCount = freeBlocks.length;
+
+  return { totalFree, largestFree, fragmentation, freeBlockCount };
+}

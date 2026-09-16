@@ -4,7 +4,7 @@
 #include <malloc.h>
 #include <emscripten.h>
 
-#define HEAP_CAPACITY 65536 /*16 bit memory*/
+#define HEAP_CAPACITY 512 
 
 #define FREE_BLOCK 0x1
 #define USED_BLOCK 0x0
@@ -195,6 +195,7 @@ struct mem_block *alloc_mem_block(free_list *free_list, int size_to_allocate){
  * if there's an error and 0 if everything goes well i.e. memory block is freed, coalesced
  * if possible and inserted into the free list.
  */
+
 int free_mem_block(free_list *free_list, struct mem_block *mem_block_to_free){
 	if (!mem_block_to_free) return 1;
 
@@ -216,7 +217,7 @@ int free_mem_block(free_list *free_list, struct mem_block *mem_block_to_free){
 			struct mem_block *start_of_preceding_block = (struct mem_block *)((char *)preceding_block_footer - preceding_block_size - sizeof(struct mem_block));
 			
 			printf("Coalescing with previous block at %p, size %u\n", start_of_preceding_block, preceding_block_size);
-			
+
 			//new_block is now the preceding block and not the one to free
 			new_block = start_of_preceding_block;
 			new_block_size += preceding_block_size + sizeof(unsigned int) + sizeof(struct mem_block);
