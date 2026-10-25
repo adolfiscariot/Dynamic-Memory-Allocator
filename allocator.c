@@ -2,7 +2,12 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <malloc.h>
-#include <emscripten.h>
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten/emscripten.h>
+#else
+#define EMSCRIPTEN_KEEPALIVE
+#endif
 
 #define HEAP_CAPACITY 512 
 
