@@ -152,9 +152,21 @@ void test_coalesce_with_previous() {
 
     	// Verify that block2's metadata now belongs to the merged region, 
 	// or that the allocator's equivalent invariant holds.
-    	if (block1->next_block == block3 && IS_FREE(block1) && !IS_FREE(block3)) {
-		printf("Successfully coalesced block2 with previous block1\n");
-	} else {
-		printf("Previous-block coalescing failed or invariants differ\n");
-	}
+	
+	// ADDED
+	
+    	//if (block1->next_block == block3 && IS_FREE(block1) && !IS_FREE(block3)) {
+	//	printf("Successfully coalesced block2 with previous block1\n");
+	//} else {
+	//	printf("Previous-block coalescing failed or invariants differ\n");
+	//}
+	struct mem_block *hdr1 = (struct mem_block *)((char *)block1 - sizeof(struct mem_block));
+        struct mem_block *hdr3 = (struct mem_block *)((char *)block3 - sizeof(struct mem_block));
+        char *after_merged = (char *)hdr1 + sizeof(struct mem_block) + GET_SIZE(hdr1) + sizeof(unsigned int);
+
+        if (after_merged == (char *)hdr3 && IS_FREE(hdr1) && !IS_FREE(hdr3)) {
+                printf("Successfully coalesced block2 with previous block1\n");
+        } else {
+                printf("Previous-block coalescing failed or invariants differ\n");
+        }
 }
