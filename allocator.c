@@ -55,7 +55,8 @@ typedef struct{
  */
 
 static free_list heap;
-static struct mem_block *heap_header;
+static struct mem_block *heap_header = NULL;
+static char *heap_end = NULL;
 
 
 /*
@@ -121,6 +122,9 @@ struct mem_block *create_mem_block(free_list *free_list){
 
 	new_mem_block->next_block = NULL;
 	free_list->head_block = new_mem_block;
+
+	heap_header = new_mem_block;
+	heap_end = (char *)new_mem_block + sizeof(struct mem_block) + HEAP_CAPACITY + sizeof(unsigned int);
 
 	//Return the mem block's data section without the header
 	return payload;
@@ -192,6 +196,27 @@ struct mem_block *alloc_mem_block(free_list *free_list, int size_to_allocate){
 }
 
 
+// Handles a block once it's allocated
+static void remove_from_free_list(free_list *fl, struct mem_block *target) {
+	struct mem_block *prev = NULL;
+	struct mem_block *curr = fl->head_block;
+
+	while (curr != NULL) {
+		// Handles block if it's the free list head block
+		if (curr == target) {
+			if (prev == NULL) {
+				fl->head_block = curr->next_block;
+			} else {
+				prev->next_block = curr->next_block;
+			}
+			curr->next_block = NULL;
+			return;
+		}
+		prev = curr;
+		curr = curr->next_block;
+	}
+}
+
 //Free an allocated memory block
 /*
  * This function will free a memory block and apply coalescing to reduce memory
@@ -218,12 +243,17 @@ int free_mem_block(free_list *free_list, struct mem_block *mem_block_to_free){
 		unsigned int preceding_block_size = preceding_block_size_and_flags & BLOCK_SIZE_MASK;
 		unsigned int preceding_block_is_free = preceding_block_size_and_flags & BLOCK_FREE_MASK;
 
+		// Calculate the preceding block's address, remove it from the free list, 
+		// coalesce it with the current block then put the joint block back in the free list
 		if (preceding_block_is_free){
-			struct mem_block *start_of_preceding_block = (struct mem_block *)((char *)preceding_block_footer - preceding_block_size - sizeof(struct mem_block));
+			struct mem_block *start_of_preceding_block = (struct mem_block *)(
+					(char *)preceding_block_footer - preceding_block_size - sizeof(struct mem_block)
+			);
 			
 			printf("Coalescing with previous block at %p, size %u\n", start_of_preceding_block, preceding_block_size);
 
-			//new_block is now the preceding block and not the one to free
+			remove_from_free_list(free_list, start_of_preceding_block);
+
 			new_block = start_of_preceding_block;
 			new_block_size += preceding_block_size + sizeof(unsigned int) + sizeof(struct mem_block);
 
@@ -248,13 +278,13 @@ int free_mem_block(free_list *free_list, struct mem_block *mem_block_to_free){
 
 		printf("Coalescing with next block at %p, size %u\n", next_block, next_block_size);
 
+		remove_from_free_list(free_list, next_block);
+
 		SET_SIZE(new_block, new_block_size);
 		SET_FREE(new_block, FREE_BLOCK);
-
-		//Set new boundary tag
-		unsigned int *new_block_footer = (unsigned int *)((char *)new_block + sizeof(struct mem_block) + new_block_size);
-		*new_block_footer = new_block->size_and_flags;
 	}
+
+	set_boundary_tag(new_block);
 
 	// 4. Insert in free list (at the head)
 	new_block->next_block = free_list->head_block;
